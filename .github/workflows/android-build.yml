@@ -1,0 +1,164 @@
+name: Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/android-build.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  QNN_VERSION: 2.51.0.260929
+  QNN_URL: https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.51.0.260929/v2.51.0.260929.zip
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  build:
+    name: Build APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+
+    steps:
+      - name: Checkout source (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Add Rust target aarch64-linux-android
+        run: rustup target add aarch64-linux-android
+
+      - name: Install Android NDK r28 and link to /data/android-ndk-r28
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -d "$SDK/ndk/$NDK_VERSION" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > "$RUNNER_TEMP/sdkmanager-ndk.log" 2>&1 || { tail -n 50 "$RUNNER_TEMP/sdkmanager-ndk.log"; exit 1; }
+          fi
+          sudo mkdir -p /data
+          sudo ln -sfn "$SDK/ndk/$NDK_VERSION" /data/android-ndk-r28
+          test -f /data/android-ndk-r28/build/cmake/android.toolchain.cmake
+          grep -i revision /data/android-ndk-r28/source.properties || true
+
+      - name: Restore QNN SDK subset from cache
+        id: qnn-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/qnn-${{ env.QNN_VERSION }}
+          key: qnn-${{ env.QNN_VERSION }}-subset-v1
+
+      - name: Download QNN SDK ${{ env.QNN_VERSION }}
+        if: steps.qnn-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ZIP="$RUNNER_TEMP/qnn.zip"
+          echo "Downloading $QNN_URL"
+          time curl -fL --retry 5 --retry-delay 15 --connect-timeout 60 -o "$ZIP" "$QNN_URL"
+          ls -l "$ZIP"
+          R="qairt/$QNN_VERSION"
+          rm -rf "$RUNNER_TEMP/qnn-extract"
+          unzip -q "$ZIP" \
+            "$R/include/QNN/*" \
+            "$R/examples/QNN/SampleApp/SampleApp/*" \
+            "$R/LICENSE.pdf" "$R/NOTICE.txt" "$R/QNN_NOTICE.txt" \
+            "$R/lib/aarch64-android/libQnnHtp.so" \
+            "$R/lib/aarch64-android/libQnnSystem.so" \
+            "$R/lib/aarch64-android/libQnnHtpV*Stub.so" \
+            "$R/lib/hexagon-v*/unsigned/libQnnHtpV[0-9][0-9].so" \
+            "$R/lib/hexagon-v*/unsigned/libQnnHtpV[0-9][0-9]Skel.so" \
+            -d "$RUNNER_TEMP/qnn-extract"
+          mkdir -p "$RUNNER_TEMP/qnn-$QNN_VERSION"
+          mv "$RUNNER_TEMP/qnn-extract/$R/." "$RUNNER_TEMP/qnn-$QNN_VERSION/"
+          rm -rf "$RUNNER_TEMP/qnn-extract" "$ZIP"
+          du -sh "$RUNNER_TEMP/qnn-$QNN_VERSION"
+
+      - name: Verify QNN SDK subset
+        run: |
+          set -euo pipefail
+          Q="$RUNNER_TEMP/qnn-$QNN_VERSION"
+          test -d "$Q/include/QNN"
+          test -d "$Q/examples/QNN/SampleApp/SampleApp"
+          test -f "$Q/lib/aarch64-android/libQnnHtp.so"
+          test -f "$Q/lib/aarch64-android/libQnnSystem.so"
+          for arch in 68 69 73 75 79 81 85; do
+            test -f "$Q/lib/aarch64-android/libQnnHtpV${arch}Stub.so"
+            test -f "$Q/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}.so"
+            test -f "$Q/lib/hexagon-v${arch}/unsigned/libQnnHtpV${arch}Skel.so"
+          done
+          echo "QNN SDK subset OK"
+          du -sh "$Q"
+
+      - name: Build native library (CMake + Ninja + NDK)
+        env:
+          QNN_SDK_ROOT: ${{ runner.temp }}/qnn-2.51.0.260929
+        run: |
+          set -euo pipefail
+          cd app/src/main/cpp
+          bash build.sh
+          echo "=== outputs ==="
+          ls -la ../jniLibs/arm64-v8a
+          ls -la ../assets/qnnlibs
+          ls -la ../assets/licenses/qnn-2.51.0.260929
+
+      - name: Build release APKs (Gradle)
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/ci-release.jks"
+          keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
+            -alias localdream -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=LocalDream CI, OU=CI, O=LocalDream, L=NA, ST=NA, C=NA"
+          ./gradlew --no-daemon --stacktrace \
+            -PRELEASE_STORE_FILE="$KEYSTORE" \
+            -PRELEASE_STORE_PASSWORD=android \
+            -PRELEASE_KEY_ALIAS=localdream \
+            -PRELEASE_KEY_PASSWORD=android \
+            assembleBasicRelease assembleFilterRelease
+
+      - name: Collect APKs
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/basic/release/*.apk dist/
+          cp app/build/outputs/apk/filter/release/*.apk dist/
+          cd dist
+          ls -la
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload APKs as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalDream-apk-${{ github.run_number }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Create GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ci-build-${{ github.run_number }}"
+          gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Local Dream CI build #${{ github.run_number }} (${GITHUB_SHA::7})" \
+            --notes "Automated build of \`${GITHUB_SHA}\` on GitHub Actions (Ubuntu runner).
+
+          - Native: libstable_diffusion_core.so (arm64-v8a, NDK r28, QNN SDK $QNN_VERSION)
+          - APK: basic + filter release flavors, signed with an auto-generated CI keystore (not for production signing)
+          - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
