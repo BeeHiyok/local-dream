@@ -63,7 +63,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/qnn-${{ env.QNN_VERSION }}
-          key: qnn-${{ env.QNN_VERSION }}-subset-v1
+          key: qnn-${{ env.QNN_VERSION }}-subset-v2
 
       - name: Download QNN SDK ${{ env.QNN_VERSION }}
         if: steps.qnn-cache.outputs.cache-hit != 'true'
@@ -85,8 +85,8 @@ jobs:
             "$R/lib/hexagon-v*/unsigned/libQnnHtpV[0-9][0-9].so" \
             "$R/lib/hexagon-v*/unsigned/libQnnHtpV[0-9][0-9]Skel.so" \
             -d "$RUNNER_TEMP/qnn-extract"
-          mkdir -p "$RUNNER_TEMP/qnn-$QNN_VERSION"
-          mv "$RUNNER_TEMP/qnn-extract/$R/." "$RUNNER_TEMP/qnn-$QNN_VERSION/"
+          rm -rf "$RUNNER_TEMP/qnn-$QNN_VERSION"
+          mv "$RUNNER_TEMP/qnn-extract/$R" "$RUNNER_TEMP/qnn-$QNN_VERSION"
           rm -rf "$RUNNER_TEMP/qnn-extract" "$ZIP"
           du -sh "$RUNNER_TEMP/qnn-$QNN_VERSION"
 
