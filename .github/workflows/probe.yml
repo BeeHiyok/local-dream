@@ -1,0 +1,22 @@
+name: probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe environment
+        run: |
+          echo "=== whoami/host ==="; uname -a; cat /etc/os-release | head -3
+          echo "=== disk ==="; df -h / /mnt /tmp 2>/dev/null || df -h
+          echo "=== mem/cpu ==="; nproc; free -h
+          echo "=== env ==="; env | grep -E 'ANDROID|JAVA|RUST|CARGO|GRADLE|NDK|HOME' | sort
+          echo "=== sdk ==="; ls -la /usr/local/lib/android/sdk; ls /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/platforms /usr/local/lib/android/sdk/build-tools /usr/local/lib/android/sdk/cmdline-tools 2>&1
+          echo "=== sdkmanager ==="; which sdkmanager; sdkmanager --version 2>&1 | tail -2
+          echo "=== ndk available ==="; sdkmanager --list 2>/dev/null | grep -E '^\s*ndk;' | tail -20
+          echo "=== platforms available ==="; sdkmanager --list 2>/dev/null | grep -E 'platforms;android-37' | head -20
+          echo "=== rust ==="; which cargo rustc rustup; rustup show 2>&1 | head -20; rustup target list --installed 2>&1
+          echo "=== tools ==="; which cmake ninja java keytool unzip zip curl git; cmake --version | head -1; ninja --version; java -version 2>&1 | head -2
+          echo "=== big dirs ==="; du -sh /usr/local/lib/android/sdk/ndk/* /opt/hostedtoolcache /usr/local/share/dotnet /usr/share/swift /usr/lib/llvm-* /usr/local/lib/android/sdk/* 2>/dev/null | sort -h | tail -25
