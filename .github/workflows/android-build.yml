@@ -45,8 +45,13 @@ jobs:
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          if [ ! -d "$SDK/ndk/$NDK_VERSION" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > "$RUNNER_TEMP/sdkmanager-ndk.log" 2>&1 || { tail -n 50 "$RUNNER_TEMP/sdkmanager-ndk.log"; exit 1; }
+          if [ ! -f "$SDK/ndk/$NDK_VERSION/source.properties" ]; then
+            # `yes |` makes yes exit on SIGPIPE, so ignore pipefail for this pipeline and check sdkmanager's own status.
+            set +o pipefail
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > "$RUNNER_TEMP/sdkmanager-ndk.log" 2>&1
+            rc=${PIPESTATUS[1]}
+            set -o pipefail
+            if [ "$rc" -ne 0 ]; then tail -n 50 "$RUNNER_TEMP/sdkmanager-ndk.log"; exit "$rc"; fi
           fi
           sudo mkdir -p /data
           sudo ln -sfn "$SDK/ndk/$NDK_VERSION" /data/android-ndk-r28
