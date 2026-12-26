@@ -9,14 +9,13 @@ jobs:
     steps:
       - name: Probe environment
         run: |
-          echo "=== whoami/host ==="; uname -a; cat /etc/os-release | head -3
-          echo "=== disk ==="; df -h / /mnt /tmp 2>/dev/null || df -h
-          echo "=== mem/cpu ==="; nproc; free -h
-          echo "=== env ==="; env | grep -E 'ANDROID|JAVA|RUST|CARGO|GRADLE|NDK|HOME' | sort
-          echo "=== sdk ==="; ls -la /usr/local/lib/android/sdk; ls /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/platforms /usr/local/lib/android/sdk/build-tools /usr/local/lib/android/sdk/cmdline-tools 2>&1
-          echo "=== sdkmanager ==="; which sdkmanager; sdkmanager --version 2>&1 | tail -2
-          echo "=== ndk available ==="; sdkmanager --list 2>/dev/null | grep -E '^\s*ndk;' | tail -20
-          echo "=== platforms available ==="; sdkmanager --list 2>/dev/null | grep -E 'platforms;android-37' | head -20
-          echo "=== rust ==="; which cargo rustc rustup; rustup show 2>&1 | head -20; rustup target list --installed 2>&1
-          echo "=== tools ==="; which cmake ninja java keytool unzip zip curl git; cmake --version | head -1; ninja --version; java -version 2>&1 | head -2
-          echo "=== big dirs ==="; du -sh /usr/local/lib/android/sdk/ndk/* /opt/hostedtoolcache /usr/local/share/dotnet /usr/share/swift /usr/lib/llvm-* /usr/local/lib/android/sdk/* 2>/dev/null | sort -h | tail -25
+          set +e
+          SDK=$ANDROID_HOME
+          echo "=== sdkmanager ==="; ls $SDK/cmdline-tools/latest/bin
+          echo "=== ndk installed ==="; ls $SDK/ndk
+          echo "=== ndk available ==="; $SDK/cmdline-tools/latest/bin/sdkmanager --list 2>&1 | grep -E 'ndk;' | head -30
+          echo "=== rust ==="; which cargo rustc rustup; rustup show 2>&1 | head -20; rustup target list --installed 2>&1; echo "CARGO_HOME=$CARGO_HOME RUSTUP_HOME=$RUSTUP_HOME"
+          echo "=== tools ==="; for t in cmake ninja java keytool unzip zip curl git; do echo "$t: $(which $t)"; done; cmake --version | head -1; ninja --version; java -version 2>&1 | head -2
+          echo "=== big dirs ==="; du -sh $SDK/ndk/* $SDK/platforms/* $SDK/build-tools/* $SDK/cmake/* /opt/hostedtoolcache /usr/local/share/dotnet /usr/share/swift /usr/lib/llvm-* /usr/local/lib/android/sdk/* 2>/dev/null | sort -h | tail -30
+          echo "=== ccache ==="; which ccache; ccache --version 2>&1 | head -1
+          echo "=== python ==="; which python3; python3 --version
